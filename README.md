@@ -10,5 +10,5 @@ A lightweight, native Python + GTK 3 RSVP speed reader for Linux.
 
 ## Run
 \`\`\`bash
-python3 reader.py
+ python3 reader.py 
 \`\`\`
