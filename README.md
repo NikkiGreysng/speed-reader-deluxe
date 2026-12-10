@@ -14,7 +14,9 @@ A lightweight, native Python + GTK 3 RSVP speed reader for Linux.
 - Per-word color Themes
 - Adjustable font size & speed delay
 - Direct Calibre Library intergration
--  all files must be ,txt to be read
+-  ALL files MUST BE ,txt! to be read !!!!!!
+-  248K is the file size
+-  This is Version 1 V.2 is in the works 
   
 
 ## Run
