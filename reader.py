@@ -1,5 +1,7 @@
 import os
 import gi
+import random
+import re
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib
 
@@ -11,12 +13,16 @@ class SpeedReader(Gtk.Window):
         self.set_border_width(20)
 
         self.words = []
+        self.sentences = []
         self.idx = 0
         self.chunk = 1
-        self.delay = 300
+        self.word_chunk = 1
+        self.random_chunk = False
+        self.sentence_mode = False
+        self.delay = 540
         self.timer = None
         self.font_size = 32
-        self.color_mode = "Rainbow Dark"
+        self.color_mode = "Warm Sunset"
 
         self.themes = {
             "Rainbow Dark": ["#FF6B6B", "#4ECDC4", "#FFE66D", "#A8E6CF", "#C7CEEA"],
@@ -44,8 +50,14 @@ class SpeedReader(Gtk.Window):
         # Main Reading Display
         self.label = Gtk.Label()
         self.label.set_line_wrap(True)
+        self.label.set_max_width_chars(38)
         self.label.set_justify(Gtk.Justification.CENTER)
-        box.pack_start(self.label, True, True, 0)
+        self.label.set_valign(Gtk.Align.CENTER)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_min_content_height(150)
+        scroll.add(self.label)     # you are here #
+        box.pack_start(scroll, True, True, 0)
 
         # 5-Position Switch (1 to 5 words)
         sw_box = Gtk.Box(spacing=5, halign=Gtk.Align.CENTER)
@@ -58,8 +70,22 @@ class SpeedReader(Gtk.Window):
             btn.set_mode(False)
             btn.connect("toggled", self.set_chunk, i)
             sw_box.pack_start(btn, False, False, 0)
-        box.pack_start(sw_box, False, False, 0)
 
+        rnd_btn = Gtk.RadioButton.new_with_label_from_widget(first, "Random")
+        rnd_btn.connect("toggled", self.set_random_chunk)
+        sw_box.pack_start(rnd_btn, False, False, 0)
+        box.pack_start(sw_box, False, False, 0)
+        sent_box = Gtk.Box(spacing=5, halign=Gtk.Align.CENTER)
+        sent_box.pack_start(Gtk.Label(label="Sentences:"), False, False, 5)
+        self.sent_zero_btn = None
+        for i in range(0, 6):
+            s_btn = Gtk.RadioButton.new_with_label_from_widget(self.sent_zero_btn, str(i))
+            if i == 0:
+                self.sent_zero_btn = s_btn
+            s_btn.set_mode(False)
+            s_btn.connect("toggled", self.set_sentence_chunk, i)
+            sent_box.pack_start(s_btn, False, False, 0)
+        box.pack_start(sent_box, False, False, 0)
         # Text Size & Per-Word Color Controls
         style_box = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
         style_box.pack_start(Gtk.Label(label="Text Size:"), False, False, 0)
@@ -80,7 +106,7 @@ class SpeedReader(Gtk.Window):
         # Speed Slider (ms on screen)
         speed_box = Gtk.Box(spacing=10)
         speed_box.pack_start(Gtk.Label(label="Delay (ms):"), False, False, 0)
-        self.slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 50, 1000, 10)
+        self.slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 60000, 10)
         self.slider.set_value(300)
         self.slider.connect("value-changed", self.set_speed)
         speed_box.pack_start(self.slider, True, True, 0)
@@ -92,6 +118,12 @@ class SpeedReader(Gtk.Window):
         self.play_btn.connect("clicked", self.toggle_play)
         reset_btn = Gtk.Button(label="Reset")
         reset_btn.connect("clicked", self.reset)
+        self.back_btn = Gtk.Button(label="<< Back")
+        self.fwd_btn = Gtk.Button(label="Forward >>")
+        self.back_btn.connect("clicked", self.step_back)
+        self.fwd_btn.connect("clicked", self.step_forward)
+        ctrl.pack_start(self.fwd_btn, False, False, 0)
+        ctrl.pack_start(self.back_btn, False, False, 0)
         ctrl.pack_start(self.play_btn, False, False, 0)
         ctrl.pack_start(reset_btn, False, False, 0)
         box.pack_start(ctrl, False, False, 0)
@@ -107,7 +139,9 @@ class SpeedReader(Gtk.Window):
 
     def load(self, path):
         with open(path, "r", encoding="utf-8", errors="replace") as f:
-            self.words = f.read().split()
+            text = f.read()
+            self.words = text.split()
+            self.sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
         self.idx = 0
         self.show_words()
 
@@ -148,9 +182,46 @@ class SpeedReader(Gtk.Window):
 
     def set_chunk(self, btn, n):
         if btn.get_active():
+            self.word_chunk = n
+            self.random_chunk = False
+            if self.sentence_mode:
+                self.sentence_mode = False
+                self.idx = 0
+                if self.sent_zero_btn:
+                    self.sent_zero_btn.set_active(True)
             self.chunk = n
             if not self.timer:
                 self.show_words()
+
+    def set_random_chunk(self, btn):
+        if btn.get_active():
+            self.random_chunk = True
+            if self.sentence_mode:
+                self.sentence_mode = False
+                self.idx = 0
+                if self.sent_zero_btn:
+                    self.sent_zero_btn.set_active(True)
+            self.chunk = random.randint(1, 5)
+            if not self.timer:
+                self.show_words()
+
+    def set_sentence_chunk(self, btn, n):
+        if btn.get_active():
+           if n == 0:
+               if self.sentence_mode:
+                   self.sentence_mode = False
+                   self.idx = 0
+                   self.chunk = random.randint(1, 5) if self.random_chunk else self.word_chunk
+                   if not self.timer:
+                       self.show_words()
+           else:
+               if not self.sentence_mode:
+                   self.idx = 0
+               self.sentence_mode = True
+               self.chunk = n 
+               if not self.timer:
+                   self.show_words()
+
 
     def set_font_size(self, spin):
         self.font_size = int(spin.get_value())
@@ -168,34 +239,45 @@ class SpeedReader(Gtk.Window):
         self.delay = int(s.get_value())
 
     def show_words(self):
-        if self.idx >= len(self.words):
+        items = self.sentences if self.sentence_mode else self.words
+        if self.idx >= len(items):
             self.label.set_markup(f'<span font="{self.font_size}" weight="bold">Done</span>')
             self.stop()
             return
 
         palette = self.themes[self.color_mode]
-        chunk_words = self.words[self.idx:self.idx + self.chunk]
+        chunk_items = items[self.idx:self.idx + self.chunk]
         styled = []
-        for i, w in enumerate(chunk_words):
-            safe_w = GLib.markup_escape_text(w)
+        for i, item in enumerate(chunk_items):
+            safe_w = GLib.markup_escape_text(item)
             color = palette[i % len(palette)]
             styled.append(f'<span foreground="{color}">{safe_w}</span>')
 
         joined = " ".join(styled)
-        self.label.set_markup(f'<span font="{self.font_size}" weight="bold">{joined}</span>')
+        display_size = max(14, int(self.font_size * 0.55)) if self.sentence_mode else self.font_size
+        self.label.set_markup(f'<span font="{display_size}" weight="bold">{joined}</span>')
 
     def tick(self):
+        items = self.sentences if self.sentence_mode else self.words
+        chunk_items = items[self.idx:self.idx + self.chunk]
         self.show_words()
         self.idx += self.chunk
+        if self.random_chunk and not self.sentence_mode:
+            self.chunk = random.randint(1, 5)
         if self.timer:
-            self.timer = GLib.timeout_add(self.delay, self.tick)
+            wait_ms = self.delay
+            if self.sentence_mode and chunk_items:
+                word_count = sum(len(s.split()) for s in chunk_items)
+                wait_ms = self.delay * max(1, word_count)
+            self.timer = GLib.timeout_add(wait_ms, self.tick)
         return False
 
     def toggle_play(self, _):
         if self.timer:
             self.stop()
         else:
-            if self.idx >= len(self.words):
+            items = self.sentences if self.sentence_mode else self.words
+            if self.idx >= len(items):
                 self.idx = 0
             self.play_btn.set_label("Pause")
             self.timer = 1
@@ -211,10 +293,30 @@ class SpeedReader(Gtk.Window):
         self.stop()
         self.idx = 0
         self.show_words()
+    def step_back(self, _=None):
+        items = self.sentences if self.sentence_mode else self.words
+        if not items:
+            return
+        self.idx = max(0, self.idx - self.chunk)
+        self.show_words()
+
+    def step_forward(self, _=None):
+        items = self.sentences if self.sentence_mode else self.words
+        if not items:
+            return
+        if self.idx + self.chunk < len(items):
+           self.idx += self.chunk
+           self.show_words()
 
     def on_key_press(self, _, event):
         if event.keyval == 32:  # Spacebar
             self.toggle_play(None)
+            return True
+        elif event.keyval == 65361:
+            self.step_back()
+            return True
+        elif event.keyval == 65363:
+            self.step_forward()
             return True
         return False
 
