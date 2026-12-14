@@ -123,6 +123,7 @@ class SpeedReader(Gtk.Window):
 
         style_box.pack_start(Gtk.Label(label="Word Colors:"), False, False, 5)
         self.theme_combo = Gtk.ComboBoxText()
+        self.theme_combo.set_size_request(120, -1)
         for name in self.themes:
             self.theme_combo.append_text(name)
         self.theme_combo.append_text("+ Custom")
