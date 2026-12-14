@@ -116,7 +116,7 @@ class SpeedReader(Gtk.Window):
         # Speed Slider (ms on screen)
         speed_box = Gtk.Box(spacing=10)
         speed_box.pack_start(Gtk.Label(label="Speed (wpm):"), False, False, 0)
-        self.slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 15, 1500, 5)
+        self.slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 15, 10000, 5)
         self.slider.set_value(self.wpm)
         self.slider.connect("value-changed", self.set_speed)
         speed_box.pack_start(self.slider, True, True, 0)
@@ -291,7 +291,7 @@ class SpeedReader(Gtk.Window):
         layout.set_alignment(Pango.Alignment.CENTER)
         layout.set_wrap(Pango.WrapMode.WORD_CHAR)
         layout.set_width(int(max(200, w - 48) * Pango.SCALE))
-        layout.set_ellipsize(Pango.EllipsizeMode.END)
+#removed line here in case i have to put it back layout.set_ellipsize(Pango.EllipsizeMode.END)
         layout.set_height(int(max(120, h - 24) * Pango.SCALE))
         layout.set_markup(getattr(self, "current_markup", ""), -1)
         _, logical = layout.get_pixel_extents()
@@ -386,14 +386,20 @@ class SpeedReader(Gtk.Window):
         self.warmup_words = 0
         self.speed_scale = 1.0
         self.show_words()
-    def step_back(self, _=None):
+    def step_back(self, _= None):
         items = self.sentences if self.sentence_mode else self.words
         if not items:
             return
-        self.idx = max(0, self.idx - self.chunk)
+        if self.sentence_mode:
+            self.idx = max(0, self.idx - 1)
+            self.rewind_words = 15
+        else:
+            step = max(15, self.chunk)
+            self.idx = max(0, self.idx - step)
+            self.rewind_words = step
         self.show_words()
 
-    def step_forward(self, _=None):
+    def step_forward(self, _= None):
         items = self.sentences if self.sentence_mode else self.words
         if not items:
             return
@@ -401,7 +407,7 @@ class SpeedReader(Gtk.Window):
            self.idx += self.chunk
            self.show_words()
 
-    def toggle_zen(self, force_state=None):
+    def toggle_zen(self, force_state= None):
         self.zen_mode = (not self.zen_mode) if force_state is None else force_state
         if self.zen_mode:
             self.fullscreen()
