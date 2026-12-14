@@ -3,6 +3,9 @@ import gi
 import random
 import re
 gi.require_version("Gtk", "3.0")
+gi.require_version("PangoCairo", "1.0")
+from input_loader import load_any_file, SUPPORTED_EXTENSIONS
+from cli_entry import parse_cli_startup
 from gi.repository import Gtk, GLib, Gdk, Pango, PangoCairo
 
 
@@ -147,15 +150,20 @@ class SpeedReader(Gtk.Window):
             self.words = ["Click", "Open", ".txt", "File", "or", "Open", "from", "Calibre", "to", "begin!"]
             self.show_words()
 
-    def load(self, path):
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            text = f.read()
-            self.words = text.split()
-            self.sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
+    def load_text(self, text, source_name="Stream"):
+        self.words = text.split()
+        self.sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
         self.idx = 0
         self.warmup_words = 0
+        self.rewind_words = 0
         self.speed_scale = 1.0
+        self.set_title(f"Speed Reader — {source_name}")
         self.show_words()
+
+    def load(self, path):
+        text = load_any_file(path)
+        self.load_text(text, os.path.basename(path))
+
 
     def open_file(self, _):
         self._launch_file_dialog(use_calibre=False)
@@ -424,6 +432,7 @@ class SpeedReader(Gtk.Window):
 
 
 win = SpeedReader()
+parse_cli_startup(win)
 win.connect("destroy", Gtk.main_quit)
 win.show_all()
 Gtk.main()
