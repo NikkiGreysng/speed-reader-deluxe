@@ -19,8 +19,11 @@ class SpeedReader(Gtk.Window):
         self.word_chunk = 1
         self.random_chunk = False
         self.sentence_mode = False
-        self.delay = 540
+        self.wpm = 350
         self.timer = None
+        self.warmup_words = 0
+        self.rewind_words = 0
+        self.speed_scale = 1.0
         self.font_size = 32
         self.color_mode = "Warm Sunset"
 
@@ -98,16 +101,16 @@ class SpeedReader(Gtk.Window):
         self.theme_combo = Gtk.ComboBoxText()
         for name in self.themes:
             self.theme_combo.append_text(name)
-        self.theme_combo.set_active(0)
+        self.theme_combo.set_active(2)
         self.theme_combo.connect("changed", self.set_color_theme)
         style_box.pack_start(self.theme_combo, False, False, 0)
         box.pack_start(style_box, False, False, 0)
 
         # Speed Slider (ms on screen)
         speed_box = Gtk.Box(spacing=10)
-        speed_box.pack_start(Gtk.Label(label="Delay (ms):"), False, False, 0)
-        self.slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 60000, 10)
-        self.slider.set_value(300)
+        speed_box.pack_start(Gtk.Label(label="Speed (wpm):"), False, False, 0)
+        self.slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 15, 1500, 5)
+        self.slider.set_value(self.wpm)
         self.slider.connect("value-changed", self.set_speed)
         speed_box.pack_start(self.slider, True, True, 0)
         box.pack_start(speed_box, False, False, 0)
@@ -143,6 +146,8 @@ class SpeedReader(Gtk.Window):
             self.words = text.split()
             self.sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
         self.idx = 0
+        self.warmup_words = 0
+        self.speed_scale = 1.0
         self.show_words()
 
     def open_file(self, _):
@@ -236,7 +241,7 @@ class SpeedReader(Gtk.Window):
                 self.show_words()
 
     def set_speed(self, s):
-        self.delay = int(s.get_value())
+        self.wpm = int(s.get_value())
 
     def show_words(self):
         items = self.sentences if self.sentence_mode else self.words
@@ -257,6 +262,31 @@ class SpeedReader(Gtk.Window):
         display_size = max(14, int(self.font_size * 0.55)) if self.sentence_mode else self.font_size
         self.label.set_markup(f'<span font="{display_size}" weight="bold">{joined}</span>')
 
+    def compute_chunk_ms(self, chunk_items):
+        words =' '.join(chunk_items).split() if chunk_items else []
+        if not words:
+            return 250
+        base_ms = 60000.0 / max(1, self.wpm)
+        total_ms = 0.0
+        for w in words:
+            mult = 1.0
+            if re.search(r'[.!?]["\')\]]*$', w):
+                mult += 0.65
+            elif re.search(r'[,;:]["\')\]]*$', w):
+                mult += 0.30
+            if len(re.sub(r'\W+',"", w)) >= 8:
+                mult += 0.25
+            if re.search(r'\d', w) or (len(w) >= 2 and w.isupper()):
+                mult += 0.25
+            if self.warmup_words < 20:
+                mult *= 1.4 - (0.4 *(self.warmup_words / 20.0))
+                self.warmup_words += 1
+            if self.rewind_words > 0:
+                mult *= 1.25
+                self.rewind_words -= 1
+            total_ms += base_ms * mult
+        return min(30000, max(40,int(total_ms)))
+
     def tick(self):
         items = self.sentences if self.sentence_mode else self.words
         chunk_items = items[self.idx:self.idx + self.chunk]
@@ -265,10 +295,7 @@ class SpeedReader(Gtk.Window):
         if self.random_chunk and not self.sentence_mode:
             self.chunk = random.randint(1, 5)
         if self.timer:
-            wait_ms = self.delay
-            if self.sentence_mode and chunk_items:
-                word_count = sum(len(s.split()) for s in chunk_items)
-                wait_ms = self.delay * max(1, word_count)
+            wait_ms = self.compute_chunk_ms(chunk_items)
             self.timer = GLib.timeout_add(wait_ms, self.tick)
         return False
 
@@ -292,6 +319,8 @@ class SpeedReader(Gtk.Window):
     def reset(self, _):
         self.stop()
         self.idx = 0
+        self.warmup_words = 0
+        self.speed_scale = 1.0
         self.show_words()
     def step_back(self, _=None):
         items = self.sentences if self.sentence_mode else self.words
