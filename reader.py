@@ -12,6 +12,7 @@ from input_loader import load_any_file, SUPPORTED_EXTENSIONS
 from cli_entry import parse_cli_startup
 from gi.repository import Gtk, GLib, Gdk, Pango, PangoCairo
 from ocr_scan import ocr_image_file, capture_and_ocr_webcam
+from editor_audit import audit_manuscript, format_audit_report
 
 class SpeedReader(Gtk.Window):
     def __init__(self):
@@ -76,6 +77,9 @@ class SpeedReader(Gtk.Window):
         file_box.pack_start(calibre_btn, False, False, 0)
         box.pack_start(file_box, False, False, 0)
 
+        audit_btn = Gtk.Button(label="Audit Draft")
+        audit_btn.connect("clicked", self.on_audit_draft)
+        file_box.pack_start(audit_btn, False, False, 0)
         # Main Reading Display
         self.canvas = Gtk.DrawingArea()
         self.canvas.set_size_request(702, 210)
@@ -183,6 +187,8 @@ class SpeedReader(Gtk.Window):
             self.show_words()
 
     def load_text(self, text, source_name="Stream"):
+        self.raw_text = text
+        self.source_name = source_name
         self.words = text.split()
         self.sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
 
@@ -351,6 +357,96 @@ class SpeedReader(Gtk.Window):
         err.format_secondary_text(msg)
         err.run()
         err.destroy()
+
+    def on_audit_draft(self, _):
+        self.stop()
+        raw = getattr(self, "raw_text", " ".join(self.words))
+        if not raw.strip():
+            return
+
+        starts = getattr(self, "sentence_word_starts", None)
+        report = audit_manuscript(raw, starts)
+        c = report["counts"]
+
+        dlg = Gtk.Dialog(title="Editorial Red-Pen Audit", parent=self, flags=0)
+        dlg.set_default_size(640, 440)
+        dlg.add_buttons(
+            "Save Report (.txt)", 1,
+            Gtk.STOCK_CLOSE, Gtk.ResponseType.CLOSE,
+        )
+
+        area = dlg.get_content_area()
+        area.set_border_width(12)
+        area.set_spacing(10)
+
+        summary = Gtk.Label()
+        summary.set_markup(
+            f"<b>Scorecard — {GLib.markup_escape_text(getattr(self, 'source_name', 'Draft'))}</b>\n"
+            f"Words: <b>{report['total_words']:,}</b>  |  "
+            f"Sentences: <b>{report['total_sentences']:,}</b>  |  "
+            f"Avg Length: <b>{report['avg_sentence_len']}</b> words\n"
+            f"Passive Voice: <b>{c['passive']}</b>  |  "
+            f"Filler Words: <b>{c['filler']}</b>  |  "
+            f"Long (35+): <b>{c['long']}</b>  |  "
+            f"Repeated: <b>{c['repeat']}</b>"
+        )
+        area.pack_start(summary, False, False, 0)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+
+        if not report["flags"]:
+            ok_lbl = Gtk.Label(label="No editorial issues flagged — clean draft!")
+            list_box.pack_start(ok_lbl, False, False, 12)
+        else:
+            for item in report["flags"][:150]:
+                row = Gtk.Box(spacing=8)
+                reasons_str = GLib.markup_escape_text(" • ".join(item["reasons"]))
+                prev_str = GLib.markup_escape_text(item["preview"])
+
+                txt_lbl = Gtk.Label()
+                txt_lbl.set_xalign(0.0)
+                txt_lbl.set_line_wrap(True)
+                txt_lbl.set_max_width_chars(62)
+                txt_lbl.set_markup(f"<span foreground='#FF6B6B'><b>{reasons_str}</b></span>\n<i>\"{prev_str}\"</i>")
+
+                jump_btn = Gtk.Button(label="Jump")
+                target_word = item["word_pos"]
+
+                def make_jumper(w_idx):
+                    def _jump(_btn):
+                        self.jump_to_word(w_idx)
+                        dlg.response(Gtk.ResponseType.CLOSE)
+                    return _jump
+
+                jump_btn.connect("clicked", make_jumper(target_word))
+                row.pack_start(txt_lbl, True, True, 0)
+                row.pack_start(jump_btn, False, False, 0)
+                list_box.pack_start(row, False, False, 2)
+
+        scroll.add(list_box)
+        area.pack_start(scroll, True, True, 0)
+        dlg.show_all()
+
+        if dlg.run() == 1:
+            fc = Gtk.FileChooserDialog(
+                title="Save Editorial Audit Report",
+                parent=self,
+                action=Gtk.FileChooserAction.SAVE,
+            )
+            fc.add_buttons(
+                Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                Gtk.STOCK_SAVE, Gtk.ResponseType.OK,
+            )
+            fc.set_current_name("editorial_audit_report.txt")
+            if fc.run() == Gtk.ResponseType.OK:
+                out_path = fc.get_filename()
+                with open(out_path, "w", encoding="utf-8") as f:
+                    f.write(format_audit_report(getattr(self, "source_name", "Draft"), report))
+            fc.destroy()
+
+        dlg.destroy()
 
 
 
