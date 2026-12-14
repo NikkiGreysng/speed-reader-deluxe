@@ -3,13 +3,15 @@ import gi
 import random
 import re
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, GLib
+from gi.repository import Gtk, GLib, Pango
 
 
 class SpeedReader(Gtk.Window):
     def __init__(self):
         super().__init__(title="Speed Reader")
-        self.set_default_size(680, 420)
+        self.set_default_size(820, 440)
+        self.set_size_request(820, 440)
+        self.set_resizable(True)
         self.set_border_width(20)
 
         self.words = []
@@ -53,14 +55,19 @@ class SpeedReader(Gtk.Window):
         # Main Reading Display
         self.label = Gtk.Label()
         self.label.set_line_wrap(True)
-        self.label.set_max_width_chars(38)
+        self.label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.label.set_max_width_chars(56)
         self.label.set_justify(Gtk.Justification.CENTER)
+        self.label.set_halign(Gtk.Align.CENTER)
         self.label.set_valign(Gtk.Align.CENTER)
-        scroll = Gtk.ScrolledWindow()
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_min_content_height(150)
-        scroll.add(self.label)     # you are here #
-        box.pack_start(scroll, True, True, 0)
+        self.label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.label.set_lines(4)
+
+        display_frame = Gtk.ScrolledWindow()
+        display_frame.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.EXTERNAL)
+        display_frame.set_min_content_height(210)
+        display_frame.add(self.label)
+        box.pack_start(display_frame, True, True, 0)
 
         # 5-Position Switch (1 to 5 words)
         sw_box = Gtk.Box(spacing=5, halign=Gtk.Align.CENTER)
@@ -259,7 +266,13 @@ class SpeedReader(Gtk.Window):
             styled.append(f'<span foreground="{color}">{safe_w}</span>')
 
         joined = " ".join(styled)
-        display_size = max(14, int(self.font_size * 0.55)) if self.sentence_mode else self.font_size
+        raw_len = len(" ".join(chunk_items))
+        base_size = max(14, int(self.font_size * 0.55)) if self.sentence_mode else self.font_size
+        if raw_len > 14:
+            scale = min(1.0, (24.0 / raw_len)** 0.65)
+            display_size = max(14, int(base_size * scale))
+        else:
+            display_size = base_size
         self.label.set_markup(f'<span font="{display_size}" weight="bold">{joined}</span>')
 
     def compute_chunk_ms(self, chunk_items):
