@@ -2,6 +2,9 @@ import os
 import gi
 import random
 import re
+import time
+import json
+import hashlib
 gi.require_version("Gtk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from input_loader import load_any_file, SUPPORTED_EXTENSIONS
@@ -137,13 +140,27 @@ class SpeedReader(Gtk.Window):
         ctrl.pack_start(self.play_btn, False, False, 0)
         ctrl.pack_start(reset_btn, False, False, 0)
         box.pack_start(ctrl, False, False, 0)
+    # Phase 4: Bottom Status Taskbar + Click-to-Jump
+        self.status_box = Gtk.EventBox()
+        self.status_lbl = Gtk.Label(label="Chapter 1 | Page 1 / 1 | Line 1")
+        self.status_lbl.set_halign(Gtk.Align.CENTER)
+        self.status_lbl.set_opacity(0.65)
+        self.status_box.add(self.status_lbl)
+        self.status_box.connect("button-press-event", self.on_status_clicked)
+        box.pack_start(self.status_box, False, False, 0)
+
+        self.session_words = 0
+        self.session_seconds = 0.0
+        self.play_started_at = None
 
         self.zen_mode = False
-        self.control_bars = [w for w in box.get_children() if w is not self.canvas]
+        self.control_bars = [w for w in box.get_children() if w not in (self.canvas, self.status_box)]
+
+
 
         # Spacebar shortcut for Play/Pause
         self.connect("key-press-event", self.on_key_press)
-
+        self.connect("delete-event", self.on_window_close)
         if os.path.exists("sample.txt"):
             self.load("sample.txt")
         else:
@@ -153,12 +170,94 @@ class SpeedReader(Gtk.Window):
     def load_text(self, text, source_name="Stream"):
         self.words = text.split()
         self.sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
+
+        # Map each sentence index to its cumulative word index
+        self.sentence_word_starts = []
+        w_cursor = 0
+        for s in self.sentences:
+            self.sentence_word_starts.append(w_cursor)
+            w_cursor += len(s.split())
+
+        # Detect chapter markers: (word_idx, label)
+        self.chapters = [(0, "Chapter 1")]
+        for m in re.finditer(r'(?im)^(?:chapter|part|book|prologue|epilogue)\s+[0-9ivxlcdm]+[^\n]*', text):
+            prefix_words = len(text[:m.start()].split())
+            title = m.group(0).strip()[:28]
+            if prefix_words == 0:
+                self.chapters[0] = (0, title)
+            else:
+                self.chapters.append((prefix_words, title))
+
+        self.book_hash = hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()[:16]
         self.idx = 0
         self.warmup_words = 0
         self.rewind_words = 0
         self.speed_scale = 1.0
-        self.set_title(f"Speed Reader — {source_name}")
+        self.restore_bookmark()
+        self.set_title(f"Speed Reader - {source_name}")
         self.show_words()
+
+    def _bookmark_path(self):
+        cfg_dir = os.path.expanduser("~/.config/gtk-speed-reader")
+        os.makedirs(cfg_dir, exist_ok=True)
+        return os.path.join(cfg_dir, "bookmarks.json")
+
+    def save_bookmark(self):
+        book_hash = getattr(self, "book_hash", None)
+        if not book_hash or len(self.words) < 20:
+            return
+        if self.sentence_mode:
+            starts = getattr(self, "sentence_word_starts", [])
+            word_pos = starts[self.idx] if self.idx < len(starts) else len(self.words)
+        else:
+            word_pos = min(self.idx, len(self.words))
+
+        path = self._bookmark_path()
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+
+        data[book_hash] = {
+            "word_pos": int(word_pos),
+            "wpm": int(self.wpm),
+            "updated_at": int(time.time()),
+        }
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except Exception:
+            pass
+
+    def restore_bookmark(self):
+        book_hash = getattr(self, "book_hash", None)
+        if not book_hash:
+            return
+        path = self._bookmark_path()
+        if not os.path.exists(path):
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            entry = data.get(book_hash)
+            if not entry:
+                return
+            saved_wpm = int(entry.get("wpm", self.wpm))
+            self.wpm = max(15, min(10000, saved_wpm))
+            if hasattr(self, "slider"):
+                self.slider.set_value(self.wpm)
+            saved_word = int(entry.get("word_pos", 0))
+            if saved_word > 0:
+                self.jump_to_word(saved_word)
+        except Exception:
+            pass
+
+    def on_window_close(self, *_):
+        self.stop()
+        return False
+
+
 
     def load(self, path):
         text = load_any_file(path)
@@ -300,8 +399,119 @@ class SpeedReader(Gtk.Window):
         cr.move_to(x, y)
         PangoCairo.show_layout(cr, layout)
         return False
+    def update_status_bar(self):
+        if not hasattr(self, "status_lbl"):
+            return
+        total_words = len(self.words)
+        if total_words == 0:
+            self.status_lbl.set_text("Chapter 1 | Page 0 / 0 | Line 0")
+            return
+
+        if self.sentence_mode:
+            starts = getattr(self, "sentence_word_starts", [])
+            word_pos = starts[self.idx] if self.idx < len(starts) else total_words
+        else:
+            word_pos = min(self.idx, total_words)
+
+        curr_page = (word_pos // 250) + 1
+        total_pages = max(1, (total_words + 249) // 250)
+        curr_line = (word_pos // 12) + 1
+
+        chapter_label = "Chapter 1"
+        for ch_word_idx, ch_name in getattr(self, "chapters", []):
+            if word_pos >= ch_word_idx:
+                chapter_label = ch_name
+            else:
+                break
+
+        self.status_lbl.set_text(f"{chapter_label} | Page {curr_page} / {total_pages} | Line {curr_line}")
+    def on_status_clicked(self, widget, event):
+        if self.timer or not self.words:
+            return
+
+        total_words = len(self.words)
+        if self.sentence_mode:
+            starts = getattr(self, "sentence_word_starts", [])
+            word_pos = starts[self.idx] if self.idx < len(starts) else total_words
+        else:
+            word_pos = min(self.idx, total_words)
+
+        rem_words = max(0, total_words - word_pos)
+        est_mins = int(round(rem_words / max(1, self.wpm)))
+        read_mins = int(self.session_seconds // 60)
+        read_secs = int(self.session_seconds % 60)
+
+        pop = Gtk.Popover()
+        pop.set_relative_to(widget)
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        vbox.set_border_width(12)
+
+        stats_lbl = Gtk.Label()
+        stats_lbl.set_markup(
+            f"<b>Session Stats</b>\n"
+            f"Words read: {self.session_words:,}  |  Time: {read_mins}m {read_secs}s\n"
+            f"Est. remaining at {int(self.wpm)} WPM: ~{est_mins} min"
+        )
+        vbox.pack_start(stats_lbl, False, False, 0)
+
+        chapters = getattr(self, "chapters", [(0, "Chapter 1")])
+        if len(chapters) > 1:
+            ch_combo = Gtk.ComboBoxText()
+            for _, ch_name in chapters:
+                ch_combo.append_text(ch_name)
+            ch_combo.set_active(0)
+            ch_btn = Gtk.Button(label="Jump to Chapter")
+
+            def go_chapter(_):
+                target_word = chapters[ch_combo.get_active()][0]
+                self.jump_to_word(target_word)
+                pop.popdown()
+
+            ch_btn.connect("clicked", go_chapter)
+            ch_row = Gtk.Box(spacing=6)
+            ch_row.pack_start(ch_combo, True, True, 0)
+            ch_row.pack_start(ch_btn, False, False, 0)
+            vbox.pack_start(ch_row, False, False, 0)
+
+        total_pages = max(1, (total_words + 249) // 250)
+        curr_page = (word_pos // 250) + 1
+        page_spin = Gtk.SpinButton.new_with_range(1, total_pages, 1)
+        page_spin.set_value(curr_page)
+        page_btn = Gtk.Button(label="Go to Page")
+
+        def go_page(_):
+            target_word = (int(page_spin.get_value()) - 1) * 250
+            self.jump_to_word(target_word)
+            pop.popdown()
+
+        page_btn.connect("clicked", go_page)
+        pg_row = Gtk.Box(spacing=6)
+        pg_row.pack_start(Gtk.Label(label="Page:"), False, False, 0)
+        pg_row.pack_start(page_spin, True, True, 0)
+        pg_row.pack_start(page_btn, False, False, 0)
+        vbox.pack_start(pg_row, False, False, 0)
+
+        pop.add(vbox)
+        pop.show_all()
+
+    def jump_to_word(self, target_word):
+        target_word = max(0, min(target_word, max(0, len(self.words) - 1)))
+        if self.sentence_mode:
+            starts = getattr(self, "sentence_word_starts", [])
+            best = 0
+            for i, s_word in enumerate(starts):
+                if s_word <= target_word:
+                    best = i
+                else:
+                    break
+            self.idx = best
+        else:
+            self.idx = target_word
+        self.show_words()
+
 
     def show_words(self):
+        self.update_status_bar()
         items = self.sentences if self.sentence_mode else self.words
         if self.idx >= len(items):
             self.set_display_markup(f'<span font="{self.font_size}" weight="bold">Done</span>')
@@ -355,6 +565,7 @@ class SpeedReader(Gtk.Window):
         items = self.sentences if self.sentence_mode else self.words
         chunk_items = items[self.idx:self.idx + self.chunk]
         self.show_words()
+        self.session_words += sum(len(x.split()) for x in chunk_items)
         self.idx += self.chunk
         if self.random_chunk and not self.sentence_mode:
             self.chunk = random.randint(1, 5)
@@ -370,16 +581,20 @@ class SpeedReader(Gtk.Window):
             items = self.sentences if self.sentence_mode else self.words
             if self.idx >= len(items):
                 self.idx = 0
+            self.play_started_at = time.time()
             self.play_btn.set_label("Pause")
             self.timer = 1
             self.tick()
 
     def stop(self):
+        if self.timer and getattr(self, "play_started_at", None):
+            self.session_seconds += time.time() - self.play_started_at
+            self.play_started_at = None
         if self.timer and self.timer != 1:
             GLib.source_remove(self.timer)
         self.timer = None
         self.play_btn.set_label("Play")
-
+        self.save_bookmark()
     def reset(self, _):
         self.stop()
         self.idx = 0
@@ -425,7 +640,7 @@ class SpeedReader(Gtk.Window):
         if event.keyval == Gdk.KEY_Escape and getattr(self, "zen_mode", False):
             self.toggle_zen(False)
             return True
-        if event.keyval == 32:  # Spacebar
+        if event.keyval in (32, Gdk.KEY_AudioPlay, Gdk.KEY_AudioPause):
             self.toggle_play(None)
             return True
         elif event.keyval == 65361:
