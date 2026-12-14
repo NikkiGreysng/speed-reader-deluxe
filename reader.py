@@ -4,6 +4,7 @@ import random
 import re
 import time
 import json
+import os, math
 import hashlib
 gi.require_version("Gtk", "3.0")
 gi.require_version("PangoCairo", "1.0")
@@ -48,6 +49,15 @@ class SpeedReader(Gtk.Window):
             "Monochrome Black": ["#111111"],
         }
 
+        self.theme_styles = {
+            "Rainbow Dark": ("#121417", "#1C2026", "#4ECDC4"),
+            "Cyber Neon": ("#090B14", "#12172B", "#00F5D4"),
+            "Warm Sunset": ("#1A1210", "#261B18", "#FF924C"),
+            "High Contrast": ("#000000", "#111111", "#FFD166"),
+            "Monochrome White": ("#0D0D0D", "#181818", "#FFFFFF"),
+            "Monochrome Black": ("#F4F1EA", "#FFFFFF", "#222222"),
+        }
+        self.load_themes_json()
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15)
         self.add(box)
 
@@ -107,6 +117,7 @@ class SpeedReader(Gtk.Window):
         self.theme_combo = Gtk.ComboBoxText()
         for name in self.themes:
             self.theme_combo.append_text(name)
+        self.theme_combo.append_text("+ Custom")
         self.theme_combo.set_active(2)
         self.theme_combo.connect("changed", self.set_color_theme)
         style_box.pack_start(self.theme_combo, False, False, 0)
@@ -347,12 +358,115 @@ class SpeedReader(Gtk.Window):
         if not self.timer:
             self.show_words()
 
+    def _themes_path(self):
+        cfg_dir = os.path.expanduser("~/.config/gtk-speed-reader")
+        os.makedirs(cfg_dir, exist_ok=True)
+        return os.path.join(cfg_dir, "themes.json")
+
+    def load_themes_json(self):
+        path = self._themes_path()
+        if not os.path.exists(path):
+            self.save_themes_json()
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for name, cfg in data.items():
+                if "words" in cfg and "style" in cfg:
+                    self.themes[name] = cfg["words"]
+                    self.theme_styles[name] = tuple(cfg["style"])
+        except Exception:
+            pass
+
+    def save_themes_json(self):
+        data = {}
+        for name, words in self.themes.items():
+            style = list(self.theme_styles.get(name, ("#121417", "#1C2026", "#4ECDC4")))
+            data[name] = {"words": words, "style": style}
+        try:
+            with open(self._themes_path(), "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except Exception:
+            pass
+
+    def _rgba_to_hex(self, rgba):
+        return "#{:02X}{:02X}{:02X}".format(
+            int(round(rgba.red * 255)),
+            int(round(rgba.green * 255)),
+            int(round(rgba.blue * 255)),
+        )
+
+    def open_custom_theme_dialog(self):
+        dlg = Gtk.Dialog(title="Create Custom Theme", parent=self, flags=0)
+        dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, "Save Theme", Gtk.ResponseType.OK)
+        box = dlg.get_content_area()
+        box.set_spacing(8)
+        box.set_border_width(12)
+
+        name_entry = Gtk.Entry()
+        name_entry.set_text("My Custom Theme")
+        box.pack_start(Gtk.Label(label="Theme Name:"), False, False, 0)
+        box.pack_start(name_entry, False, False, 0)
+
+        txt_btn = Gtk.ColorButton()
+        bg_btn = Gtk.ColorButton()
+        brd_btn = Gtk.ColorButton()
+
+        c_txt, c_bg, c_brd = Gdk.RGBA(), Gdk.RGBA(), Gdk.RGBA()
+        c_txt.parse("#72EFDD")
+        c_bg.parse("#141824")
+        c_brd.parse("#56CFE1")
+        txt_btn.set_rgba(c_txt)
+        bg_btn.set_rgba(c_bg)
+        brd_btn.set_rgba(c_brd)
+
+        for label_txt, btn in [
+            ("Word Color:", txt_btn),
+            ("Card Background:", bg_btn),
+            ("Border Glow:", brd_btn),
+        ]:
+            row = Gtk.Box(spacing=8)
+            row.pack_start(Gtk.Label(label=label_txt), True, True, 0)
+            row.pack_start(btn, False, False, 0)
+            box.pack_start(row, False, False, 0)
+
+        dlg.show_all()
+        resp = dlg.run()
+        if resp == Gtk.ResponseType.OK:
+            t_name = name_entry.get_text().strip() or "Custom Theme"
+            w_hex = self._rgba_to_hex(txt_btn.get_rgba())
+            b_hex = self._rgba_to_hex(bg_btn.get_rgba())
+            g_hex = self._rgba_to_hex(brd_btn.get_rgba())
+
+            is_new = t_name not in self.themes
+            self.themes[t_name] = [w_hex]
+            self.theme_styles[t_name] = (b_hex, b_hex, g_hex)
+            self.save_themes_json()
+
+            if is_new:
+                insert_pos = len(self.themes) - 1
+                self.theme_combo.insert_text(insert_pos, t_name)
+            self.color_mode = t_name
+            keys = list(self.themes.keys())
+            if t_name in keys:
+                self.theme_combo.set_active(keys.index(t_name))
+        else:
+            keys = list(self.themes.keys())
+            if self.color_mode in keys:
+                self.theme_combo.set_active(keys.index(self.color_mode))
+        dlg.destroy()
+
     def set_color_theme(self, combo):
         text = combo.get_active_text()
-        if text:
-            self.color_mode = text
-            if not self.timer:
-                self.show_words()
+        if not text:
+            return
+        if text == "+ Custom":
+            self.open_custom_theme_dialog()
+            return
+        self.color_mode = text
+        if not self.timer:
+            self.show_words()
+        self.canvas.queue_draw()
 
     def set_speed(self, s):
         self.wpm = int(s.get_value())
@@ -383,22 +497,58 @@ class SpeedReader(Gtk.Window):
         self.canvas.queue_draw()
         return True
 
+    def _hex_to_rgb(self, hex_color):
+        h = hex_color.lstrip("#")
+        return tuple(int(h[i:i+2], 16) / 255.0 for i in (0, 2, 4))
+
+    def _rounded_rect(self, cr, x, y, w, h, r):
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+
     def on_draw_canvas(self, widget, cr):
         alloc = widget.get_allocation()
         w, h = alloc.width, alloc.height
+
+        bg_hex, box_hex, border_hex = getattr(
+            self, "theme_styles", {}
+        ).get(self.color_mode, ("#121417", "#1C2026", "#4ECDC4"))
+
+        # 1. Canvas backdrop
+        cr.set_source_rgb(*self._hex_to_rgb(bg_hex))
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+
+        # 2. Rounded word-box card
+        pad = 12
+        bx, by, bw, bh = pad, pad, max(40, w - pad * 2), max(40, h - pad * 2)
+        self._rounded_rect(cr, bx, by, bw, bh, 14)
+        cr.set_source_rgb(*self._hex_to_rgb(box_hex))
+        cr.fill_preserve()
+
+        # 3. Subtle glowing border
+        r, g, b = self._hex_to_rgb(border_hex)
+        cr.set_source_rgba(r, g, b, 0.45)
+        cr.set_line_width(2.0)
+        cr.stroke()
+
+        # 4. Pango text layout
         layout = PangoCairo.create_layout(cr)
         layout.set_alignment(Pango.Alignment.CENTER)
         layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-        layout.set_width(int(max(200, w - 48) * Pango.SCALE))
-#removed line here in case i have to put it back layout.set_ellipsize(Pango.EllipsizeMode.END)
-        layout.set_height(int(max(120, h - 24) * Pango.SCALE))
+        layout.set_width(int(max(200, w - 56) * Pango.SCALE))
+        layout.set_height(int(max(120, h - 32) * Pango.SCALE))
         layout.set_markup(getattr(self, "current_markup", ""), -1)
         _, logical = layout.get_pixel_extents()
-        x = 24.0 + getattr(self, "scroll_offset", 0.0)
+        x = 28.0 + getattr(self, "scroll_offset", 0.0)
         y = (h - logical.height) / 2.0
         cr.move_to(x, y)
         PangoCairo.show_layout(cr, layout)
         return False
+
     def update_status_bar(self):
         if not hasattr(self, "status_lbl"):
             return
