@@ -3,7 +3,7 @@ import gi
 import random
 import re
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, GLib, Pango
+from gi.repository import Gtk, GLib, Gdk, Pango, PangoCairo
 
 
 class SpeedReader(Gtk.Window):
@@ -25,6 +25,10 @@ class SpeedReader(Gtk.Window):
         self.timer = None
         self.warmup_words = 0
         self.rewind_words = 0
+        self.smooth_scroll = True
+        self.current_markup = ""
+        self.scroll_offset = 0.0
+        self.anim_timer = None
         self.speed_scale = 1.0
         self.font_size = 32
         self.color_mode = "Warm Sunset"
@@ -53,21 +57,10 @@ class SpeedReader(Gtk.Window):
         box.pack_start(file_box, False, False, 0)
 
         # Main Reading Display
-        self.label = Gtk.Label()
-        self.label.set_line_wrap(True)
-        self.label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self.label.set_max_width_chars(56)
-        self.label.set_justify(Gtk.Justification.CENTER)
-        self.label.set_halign(Gtk.Align.CENTER)
-        self.label.set_valign(Gtk.Align.CENTER)
-        self.label.set_ellipsize(Pango.EllipsizeMode.END)
-        self.label.set_lines(4)
-
-        display_frame = Gtk.ScrolledWindow()
-        display_frame.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.EXTERNAL)
-        display_frame.set_min_content_height(210)
-        display_frame.add(self.label)
-        box.pack_start(display_frame, True, True, 0)
+        self.canvas = Gtk.DrawingArea()
+        self.canvas.set_size_request(702, 210)
+        self.canvas.connect("draw", self.on_draw_canvas)
+        box.pack_start(self.canvas, True, True, 0)
 
         # 5-Position Switch (1 to 5 words)
         sw_box = Gtk.Box(spacing=5, halign=Gtk.Align.CENTER)
@@ -111,6 +104,10 @@ class SpeedReader(Gtk.Window):
         self.theme_combo.set_active(2)
         self.theme_combo.connect("changed", self.set_color_theme)
         style_box.pack_start(self.theme_combo, False, False, 0)
+        self.smooth_chk = Gtk.CheckButton(label="Smooth Glide")
+        self.smooth_chk.set_active(True)
+        self.smooth_chk.connect("toggled", self.on_toggle_smooth)
+        style_box.pack_start(self.smooth_chk, False, False, 10)
         box.pack_start(style_box, False, False, 0)
 
         # Speed Slider (ms on screen)
@@ -137,6 +134,9 @@ class SpeedReader(Gtk.Window):
         ctrl.pack_start(self.play_btn, False, False, 0)
         ctrl.pack_start(reset_btn, False, False, 0)
         box.pack_start(ctrl, False, False, 0)
+
+        self.zen_mode = False
+        self.control_bars = [w for w in box.get_children() if w is not self.canvas]
 
         # Spacebar shortcut for Play/Pause
         self.connect("key-press-event", self.on_key_press)
@@ -250,10 +250,53 @@ class SpeedReader(Gtk.Window):
     def set_speed(self, s):
         self.wpm = int(s.get_value())
 
+    def on_toggle_smooth(self, widget):
+          self.smooth_scroll = widget.get_active()
+          self.scroll_offset = 0.0
+          self.canvas.queue_draw()
+
+    def set_display_markup(self, markup):
+        self.current_markup = markup
+        if getattr(self, "smooth_scroll", True):
+            self.scroll_offset = 45.0
+        if getattr(self, "anim_timer", None):
+            GLib.source_remove(self.anim_timer)
+            self.anim_timer = GLib.timeout_add(16, self.animate_step)
+        else:
+            self.scroll_offset = 0.0
+            self.canvas.queue_draw()
+
+    def animate_step(self):
+        self.scroll_offset *= 0.65
+        if self.scroll_offset < 0.8:
+           self.scroll_offset = 0.0
+           self.anim_timer = None
+           self.canvas.queue_draw()
+        return False
+        self.canvas.queue_draw()
+        return True
+
+    def on_draw_canvas(self, widget, cr):
+        alloc = widget.get_allocation()
+        w, h = alloc.width, alloc.height
+        layout = PangoCairo.create_layout(cr)
+        layout.set_alignment(Pango.Alignment.CENTER)
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout.set_width(int(max(200, w - 48) * Pango.SCALE))
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+        layout.set_height(int(max(120, h - 24) * Pango.SCALE))
+        layout.set_markup(getattr(self, "current_markup", ""), -1)
+        _, logical = layout.get_pixel_extents()
+        x = 24.0 + getattr(self, "scroll_offset", 0.0)
+        y = (h - logical.height) / 2.0
+        cr.move_to(x, y)
+        PangoCairo.show_layout(cr, layout)
+        return False
+
     def show_words(self):
         items = self.sentences if self.sentence_mode else self.words
         if self.idx >= len(items):
-            self.label.set_markup(f'<span font="{self.font_size}" weight="bold">Done</span>')
+            self.set_display_markup(f'<span font="{self.font_size}" weight="bold">Done</span>')
             self.stop()
             return
 
@@ -273,7 +316,7 @@ class SpeedReader(Gtk.Window):
             display_size = max(14, int(base_size * scale))
         else:
             display_size = base_size
-        self.label.set_markup(f'<span font="{display_size}" weight="bold">{joined}</span>')
+        self.set_display_markup(f'<span font="{display_size}" weight="bold">{joined}</span>')
 
     def compute_chunk_ms(self, chunk_items):
         words =' '.join(chunk_items).split() if chunk_items else []
@@ -350,7 +393,24 @@ class SpeedReader(Gtk.Window):
            self.idx += self.chunk
            self.show_words()
 
-    def on_key_press(self, _, event):
+    def toggle_zen(self, force_state=None):
+        self.zen_mode = (not self.zen_mode) if force_state is None else force_state
+        if self.zen_mode:
+            self.fullscreen()
+            for bar in getattr(self, "control_bars", []):
+                bar.hide()
+        else:
+            self.unfullscreen()
+            for bar in getattr(self, "control_bars", []):
+                bar.show()
+
+    def on_key_press(self, widget, event):
+        if event.keyval == Gdk.KEY_F11:
+            self.toggle_zen()
+            return True
+        if event.keyval == Gdk.KEY_Escape and getattr(self, "zen_mode", False):
+            self.toggle_zen(False)
+            return True
         if event.keyval == 32:  # Spacebar
             self.toggle_play(None)
             return True
