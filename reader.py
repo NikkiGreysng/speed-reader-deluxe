@@ -11,7 +11,7 @@ gi.require_version("PangoCairo", "1.0")
 from input_loader import load_any_file, SUPPORTED_EXTENSIONS
 from cli_entry import parse_cli_startup
 from gi.repository import Gtk, GLib, Gdk, Pango, PangoCairo
-
+from ocr_scan import ocr_image_file, capture_and_ocr_webcam
 
 class SpeedReader(Gtk.Window):
     def __init__(self):
@@ -66,6 +66,10 @@ class SpeedReader(Gtk.Window):
         open_btn = Gtk.Button(label="Open .txt File")
         open_btn.connect("clicked", self.open_file)
         file_box.pack_start(open_btn, False, False, 0)
+
+        scan_btn = Gtk.Button(label="Scan Page")
+        scan_btn.connect("clicked", self.on_scan_page)
+        file_box.pack_start(scan_btn, False, False, 0)
 
         calibre_btn = Gtk.Button(label="Open from Calibre")
         calibre_btn.connect("clicked", self.open_calibre)
@@ -280,6 +284,76 @@ class SpeedReader(Gtk.Window):
 
     def open_calibre(self, _):
         self._launch_file_dialog(use_calibre=True)
+    def on_scan_page(self, _):
+        self.stop()
+        dlg = Gtk.Dialog(title="Scan Page (OCR)", parent=self, flags=0)
+        dlg.add_buttons(
+            "Load Image File", 1,
+            "Snap Webcam Photo", 2,
+            Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+        )
+        area = dlg.get_content_area()
+        area.set_border_width(12)
+        lbl = Gtk.Label(label="Choose an image/screenshot of text or snap a page with your webcam:")
+        area.pack_start(lbl, False, False, 6)
+        dlg.show_all()
+        choice = dlg.run()
+        dlg.destroy()
+
+        if choice == 1:
+            fc = Gtk.FileChooserDialog(
+                title="Select Page Image or Screenshot",
+                parent=self,
+                action=Gtk.FileChooserAction.OPEN,
+            )
+            fc.add_buttons(
+                Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                Gtk.STOCK_OPEN, Gtk.ResponseType.OK,
+            )
+            flt = Gtk.FileFilter()
+            flt.set_name("Images (PNG, JPG, WebP, BMP, TIFF)")
+            for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.tif", "*.tiff"):
+                flt.add_pattern(pat)
+            fc.add_filter(flt)
+
+            if fc.run() == Gtk.ResponseType.OK:
+                img_path = fc.get_filename()
+                fc.destroy()
+                try:
+                    text = ocr_image_file(img_path)
+                    if text:
+                        self.load_text(text, f"OCR: {os.path.basename(img_path)}")
+                    else:
+                        self._show_ocr_error("No readable text was detected in that image.")
+                except Exception as exc:
+                    self._show_ocr_error(str(exc))
+            else:
+                fc.destroy()
+
+        elif choice == 2:
+            try:
+                text = capture_and_ocr_webcam()
+                if text:
+                    self.load_text(text, "Webcam Page Scan")
+                else:
+                    self._show_ocr_error("No readable text detected from webcam snapshot.")
+            except Exception as exc:
+                self._show_ocr_error(f"Webcam scan failed:\n{exc}")
+
+    def _show_ocr_error(self, msg):
+        err = Gtk.MessageDialog(
+            parent=self,
+            flags=0,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.OK,
+            text="OCR Scan Notice",
+        )
+        err.format_secondary_text(msg)
+        err.run()
+        err.destroy()
+
+
+
 
     def _launch_file_dialog(self, use_calibre=False):
         dlg = Gtk.FileChooserDialog(
