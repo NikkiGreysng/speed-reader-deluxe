@@ -11,22 +11,22 @@ Key Features
     Editorial Red-Pen Auditor (Audit Draft): Inspect manuscripts or piped drafts for passive voice, filler words, overly long sentences (35+ words), and repeated phrasing—complete with one-click jump-to-flag navigation and .txt report exports.
     Custom Themes & Zen Mode: Includes 6 built-in themes (Warm Sunset, Rainbow Dark, Cyber Neon, High Contrast, Monochrome White, Monochrome Black), a live + Custom color builder saved to themes.json, and fullscreen F11 Zen Mode.
 
-How Speed Reader V2 Compares
+
 Feature	Speed Reader V2 (Deluxe)	Spedread (GTK4)	Fast Reader (GTK)	CLI Tools (speedread / uniread)
 Direct E-Book & Doc Imports
-	✅ EPUB, PDF, DOCX, TXT + Calibre	❌ Paste / TXT only	❌ Paste / TXT only	⚠️ Basic (uniread only)
+	✅ EPUB, PDF, DOCX, TXT + Calibre	
 Physical Book & Image OCR
-	✅ Built-in Webcam + Image OCR	❌ None	❌ None	❌ None
+	✅ Built-in Webcam + Image OCR
 Unix stdin Piping
-	✅ Native GUI pipe support	❌ GUI paste only	❌ GUI paste only	✅ Terminal-only
+	✅ Native GUI pipe support
 Adaptive Cognitive Pacing
-	✅ Punctuation, length, warmup, rewind	❌ Fixed word delay	⚠️ Word-length formula only	❌ Fixed WPM
+	✅ Punctuation, length, warmup, rewind	
 Chunk & Sentence Modes
-	✅ 1–5 words, random, or 1–5 sentences	❌ 1 word at a time	⚠️ Multi-word only	❌ 1 word at a time
+	✅ 1–5 words, random, or 1–5 sentences	
 Chapter Index & Bookmarks
-	✅ Auto-chapters + SHA-256 bookmarks	❌ None	❌ None	❌ None
+	✅ Auto-chapters + SHA-256 bookmarks	
 Editorial / Draft Auditor
-	✅ Built-in Red-Pen diagnostic tool	❌ None	❌ None	❌ None
+	✅ Built-in Red-Pen diagnostic tool	
 Terminal Download & Quick Setup (Linux Mint / Ubuntu / Debian)
 bash
 
