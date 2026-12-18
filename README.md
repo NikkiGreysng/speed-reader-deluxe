@@ -1,6 +1,6 @@
 Speed Reader V. 02.01 — Deluxe Edition
 A fast, distraction-free, 100% offline GTK3 + PangoCairo speed reading, physical book OCR, and editorial auditing workstation built for Linux.
-Read digital e-books directly from your file manager or Calibre library, snap physical book pages with your webcam, pipe text straight from your terminal, and audit your own writing—all inside one lightweight native desktop app.
+Read digital e-books directly from your file manager or Calibre library, snap physical book pages with your webcam, pipe text straight from your terminal, and audit your own writing—all inside one lightweight native desktop app. I HAD AI GOOGLE GENERATE THE MAJORITY OF THIS APP .
 Key Features
 
     Universal Input Pipeline: Open .epub, .docx, .pdf, and .txt files directly from your file manager (Open with Speed Reader), browse your ~/Calibre Library, or pipe text from any Linux command via stdin.
